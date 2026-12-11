@@ -1,5 +1,5 @@
-[README.md](https://github.com/user-attachments/files/36137567/README.md)
-# WGMeshSNAT v1.0.0.0
+[README.md](https://github.com/user-attachments/files/36209705/README.md)
+# WGMeshSNAT v2.0.0.0
 
 WireGuard Mesh VPN + **1:1 SNAT 공인 IP 할당**. 두 개의 독립 프로그램으로 구성됩니다.
 
@@ -78,3 +78,50 @@ python tests/run_all.py       # Linux/Windows, GUI 는 offscreen
   - **SQLite**: `ip_history`(일시 텍스트 열 포함, 인덱스) + `export_info`(제목·생성 일시·검색 조건·건수) 테이블.
   - **JSON**: `title`, `generated_at`, `search_conditions`, `total_count`, `columns`, `records[]`(각 시각은 epoch + `_text`).
   - **PDF**: A4 가로. 첫 쪽에 **"IP 할당/변경 내역" 제목, 파일 생성 일시, 검색 조건, 검색 결과 건수, 생성 프로그램**을 기록하고 이어서 이력을 **표**로 변환(머리글 행 쪽마다 반복, 줄무늬 행, 구분 색상, 긴 사유 줄바꿈, "n / N 쪽" 바닥글). 별도 라이브러리 없이 Qt(PySide6)로 생성하며 Windows 는 맑은 고딕을 사용합니다. 최대 50,000건(초과 시 최신 순으로 수록하고 문서·완료 메시지에 명시 — 전체는 CSV/SQLite/JSON 사용).
+
+## 순수 Mesh 모드 (공인 IP 대역 없이 Mesh 사설 IP 만 사용)
+- **자동 해제**: "SNAT 공인 IP 필수" 설정이 켜져 있어도(기본값) **등록된 공인 대역이 하나도 없으면 실제로는 적용되지 않습니다**(`Store.effective_snat_required`). 노드는 등록이 거부되지 않고 Mesh(VPN) IP 만 받으며 SNAT 공인 IP 는 비어 있습니다. 서버 시작 로그와 "계정 관리" 상단 안내에 "순수 Mesh 모드"가 표시됩니다. 대역을 등록하면 즉시 다시 SNAT 필수가 적용되고, 모두 삭제하면 다시 순수 Mesh 로 돌아갑니다. (API 호출에서 `snat_required=True` 를 명시하면 여전히 거부합니다.)
+- **통신 경로**: 노드 간 터널은 Mesh IP(AllowedIPs)와 각 노드의 endpoint 로 구성되며 SNAT 와 무관합니다. 직접 도달할 수 없는 노드를 위해 **`reachability.py`** 가 피어 endpoint 를 판별합니다: endpoint 가 인터넷 전역 주소가 아니고(사설/CGNAT/링크로컬) 같은 /24 LAN 도 아니면, "직접 연결 우선 + 릴레이 폴백" 모드에서 **60초 핸드셰이크 대기 없이 처음부터 릴레이 경유**로 구성합니다(중앙 릴레이 또는 외부 도달 가능한 겸용 노드). 판단 근거가 없으면 기존 핸드셰이크 폴백이 그대로 처리합니다.
+- **전제**: 서로 다른 사설망/NAT 뒤의 노드끼리 통신하려면 **외부에서 도달 가능한 릴레이가 최소 1개 필요**합니다(중앙 릴레이(허브) 설정 또는 겸용 노드의 "외부 도달 가능 노드로 등록"). 릴레이가 없으면 같은 LAN 또는 서로 도달 가능한 노드끼리만 통신합니다.
+- 테스트: `tests/test_pure_mesh.py` (서버 등록·HTTP API·대역 등록/삭제 전환·도달성 판별·노드 터널 구성).
+
+## 코디네이션 서버 GUI 의 `.ui` 분리 (ui 폴더) 와 단일 실행 파일 포함
+화면 구성은 모두 Qt Designer 형식의 `.ui` 파일로 분리했고(Qt Designer 로 직접 편집 가능), Python 코드는 `.ui` 로드 · 위젯 이름 연결 · 동작(시그널) · 데이터 채우기만 담당합니다.
+
+| .ui 파일 | 내용 | 사용하는 코드 |
+|---|---|---|
+| `ui/coord_main.ui` | 메인 창(제목 줄, 주황색 "프로그램 업데이트" 버튼, 서버 탭 자리) | `coord_server_gui.py` |
+| `ui/coord_server_tab.ui` | 서버 설정/HTTPS/옵션/실행, 계정 관리·접속 중인 피어·SNAT 공인 IP·IP 할당/변경 내역 검색·서버 로그 탭과 모든 표 | `server_tab.py` |
+| `ui/account_dialog.ui` | 계정 추가 / 기한·대역폭 변경 대화상자 | `AccountDialog` |
+| `ui/export_format_dialog.ui` | 내보내기 형식(CSV/SQLite/JSON/PDF) 선택 | `ExportFormatDialog` |
+| `ui/backup_dialog.ui` | 계정 백업(폴더/파일명) | `account_backup_ui.py` |
+| `ui/busy_strip.ui` | "작업 진행 중!" 점멸 + 진행률 줄 | `BusyStrip` |
+| `ui/proxy_config_dialog.ui` | 리버스 프록시 설정 예시(Nginx/Caddy) | `show_proxy_config` |
+
+- **규칙**: `.ui` 안의 위젯 `objectName` 이 그대로 Python 속성 이름이 됩니다(`gui_common.load_ui_into`). 상수가 들어가는 문구는 `{min_pw}`, `{co_min}`, `{co_bw}` 같은 자리표시자로 적고 코드가 값을 채웁니다. 사용자 정의 위젯(`_HScrollArea`, `BusyStrip`)은 `.ui` 의 customwidgets 로 선언하고 로더에 등록합니다. 표 컬럼 제목, 콤보 항목은 `.ui` 에 있으며 `ip_history.COLUMNS`/`KINDS`/`TARGETS` 와 다르면 코드 기준으로 보정합니다. ID 검색 막대는 표에 연결되는 위젯이라 `.ui` 의 자리(`search_holder_*`)에 코드가 넣습니다.
+- **단일 실행 파일**: `WGMeshSNATCoord.spec` 의 `datas` 에 위 7개 `.ui` 를 `ui` 폴더로 포함했고(런타임: `sys._MEIPASS/ui`), `build_all.bat` 도 빌드 전에 7개 파일의 존재를 확인합니다. 노드 프로그램은 기존대로 `mesh_node.ui`, `startup_dialog.ui` 를 포함합니다.
+- **표준 대화상자**(메시지 상자, 입력 대화상자, 진행 대화상자 `QProgressDialog`)는 Qt 기본 화면이라 `.ui` 대상이 아닙니다.
+- 테스트: `tests/test_ui_files.py` — `.ui` 존재/번들(spec·빌드 스크립트) 일치, 코드에 직접 조립한 레이아웃이 남지 않았는지, 위젯·표·대화상자 동작, 그리고 spec 의 `datas` 만 `sys._MEIPASS` 로 복사해 놓고 코디네이터 전체를 띄우는 단일 exe 시뮬레이션.
+
+## 출구 서버 풀 — 공인 풀 하나 + 노드별 /32 + 출구 서버 수평 확장 (update12)
+
+**동작 모드(자동 판단, 코디네이터 "출구 서버" 탭 상단에 표시)**
+
+| 모드 | 조건 | 동작 |
+|---|---|---|
+| 순수 Mesh | 공인 대역 없음 | Mesh 사설 IP 만 사용(기존 유지) |
+| L3 라우터(기존) | 공인 대역 있음, 출구 서버 없음 | 노드 LAN 에 SNAT /32 바인딩, 변환은 L3 라우터(기존 유지) |
+| 출구 서버 풀 | 공인 대역 + 사용 중인 출구 서버 ≥1 | 노드의 모든 인터넷 트래픽이 WireGuard 로 배정된 출구 서버에 가고, 출구 서버가 노드별 공인 IP(/32) 로 1:1 변환해 내보냄 |
+
+**구성**: 공인 대역은 여러 개를 하나의 풀로 등록(IDC/기존 L3 에서 여러 대역을 라우팅받아도 됨, 서브넷 분할 불필요, 계정당 공인 IP 1개 고정). 코디네이터는 인증/차단·허용/SNAT 매핑/접속 상태 같은 제어만 처리하고, 인터넷 트래픽은 출구 서버로만 갑니다. 노드↔코디네이터 제어 트래픽은 터널을 거치지 않고 노드의 로컬 회선으로 직접 나갑니다(호스트 /32 경로 자동 추가·종료 시 제거). 출구 서버는 코디네이터 용량과 무관하게 대수를 늘려 수평 확장하며, 노드는 서버 용량에 비례해 자동 분배(고정 배정, 장애 시에만 이동)됩니다. 출구 서버 장애 시 노드는 다음 하트비트(~60초)에 다른 서버로 터널을 재구성합니다. 가정용 공유기/동적 IP 에는 공인 대역이 필요 없으므로 Gateway 쪽 설정이 없습니다.
+
+**30 Gbps 용량 산정**: 출구 서버 1대를 WireGuard 실측 10 Gbps 로 보면 30G = 3대 + 1대 장애 대비(N+1) = **최소 4대**. "출구 서버" 탭의 *전체 노드 예상 동시 트래픽*(기본 30 Gbps)과 각 서버 용량으로 N+1 충족 여부를 경고합니다. 서버당 용량은 실측값(iperf3 등)으로 입력하세요(기본 10,000 Mbps는 가정값). 대수 증가에 따라 노드는 `재배분` 버튼으로 용량 비례 재분배됩니다.
+
+**출구 서버(Linux) 배포**: `exit_agent.py`(표준 라이브러리만 사용, 실행 파일에는 포함되지 않음) + `wireguard-tools`, `nftables`, `iproute2`. 예: `deploy/wgexit-agent.service`, 커널 튜닝 `deploy/wgexit-sysctl.conf`.
+`sudo python3 exit_agent.py --coord https://<코디네이터>:8443 --cafile coord_ca.pem --token-file /etc/wgexit/token --exit-id idc-a1 --name "Seoul IDC A1" --public-endpoint <공인IP>:51820 --wan-iface eth0 --capacity-mbps 10000` (`--dry-run` 으로 명령만 확인 가능). 인증은 관리자 토큰(Bearer), 기본 HTTPS 필수(`--allow-http` 는 시험용). 에이전트는 서버 응답을 검증해(키 형식, Mesh/공인 대역 범위, 중복) 안전한 항목만 nftables 맵으로 적용합니다.
+
+**공인 IP 도달 방식**: ① `--ownership proxy`(기본): 공인 대역이 출구 서버의 WAN 과 같은 L2 에 붙은 IDC — 서버가 proxy-ARP 로 노드별 /32 에 응답(`ip route X/32 dev wg proto 77` 자동 관리). ② `--ownership hook --hook 스크립트`: BGP/정적 라우팅 환경 — 스크립트가 `sync` 인자와 stdin 의 공인 IP 목록을 받아 광고/경로를 갱신. 여러 대역은 L3 에서 출구 서버로 라우팅(또는 BGP)하면 됩니다. 기본 정책은 forward drop, 사설 대역 목적지 차단, 인바운드 신규 연결 차단(`--allow-inbound` 로 허용).
+
+**제약/주의**: 출구 서버를 쓰는 노드는 `양자내성 PSK 필수`(pq_strict) 사용 시 출구 서버를 쓸 수 없어 경고 후 로컬 회선으로 나갑니다(출구 서버는 PSK 미지원). 출구 서버가 배정된 노드는 SNAT IP 를 LAN 인터페이스에 바인딩하지 않습니다.
+
+**검증 범위**: 서버 엔진/API/GUI/노드 로직 단위·E2E 테스트와 Linux 네임스페이스 실제 패킷 테스트(1:1 변환, 사설 목적지 차단, proxy-ARP 소유권; 터널은 veth 대체)를 통과했습니다. **미검증**: Windows 실제 라우팅(`route add`)·WireGuard 서비스 연동, 실제 WireGuard 커널 처리량(10G/30G), 실제 IDC 의 L2/BGP 연동, 장시간 conntrack 부하, PyInstaller 빌드. 실장비에서 파일럿(노드 소수 + 출구 서버 2대) 후 확대하세요.
