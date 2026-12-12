@@ -1,5 +1,5 @@
-[README.md](https://github.com/user-attachments/files/36266765/README.md)
-# WGMeshSNAT v3.0.0.0
+[README.md](https://github.com/user-attachments/files/36267985/README.md)
+# WGMeshSNAT v4.0.0.0
 
 WireGuard Mesh VPN + **1:1 SNAT 공인 IP 할당**. 두 개의 독립 프로그램으로 구성됩니다.
 
@@ -141,6 +141,23 @@ python tests/run_all.py       # Linux/Windows, GUI 는 offscreen
 - **검증 범위**: GUI/엔진/API 는 offscreen 테스트(실제 코디네이션 서버와 dry-run 연동)를 통과했습니다. **미검증**: 실제 Ubuntu 데스크톱 화면 표시, PyInstaller 단일 파일 빌드/실행, root 로 실제 WireGuard/nftables 적용, Windows 에서의 자원 표시(psutil 경로).
 
 
+
+## v4.0.0.0 변경 사항 — NetBird 0.85.0 분석 결과 반영 (모든 프로그램)
+
+NetBird(Go, `netbird-0.85.0`) 의 클라이언트·관리 서버 구조를 분석해 이 프로젝트에 맞는 **로직만** Python 으로 새로 구현했습니다
+(코드 복사 없음 — 클라이언트는 BSD-3, management/signal/relay 는 AGPLv3 이므로 설계 아이디어만 참고). 공통 모듈: `netwatch.py`(코디네이터/노드), `gateway_server/netwatch.py`(같은 파일).
+
+| NetBird 의 설계 | WGMeshSNAT 반영 |
+|---|---|
+| `client/internal/networkmonitor` — 기본 경로(게이트웨이/인터페이스) 변경 감시, 2초 디바운스 후 엔진 재시작 | **노드: 네트워크 변경 감시**(5초마다 `route print` 만 조회, 2초 유지 시 확정). 터널 자신의 IP 가 기본 경로로 보이는 오탐 제외. 변경 시 로그인 유지한 채 **터널 즉시 재구성** + 서버에 새 LAN IP/게이트웨이 통보 |
+| `client/internal/sleep` — 절전/복귀 이벤트로 재연결 | **노드: 절전 복귀 감지**(감시 타이머 간격이 비정상적으로 벌어지면 복귀로 판단) → 즉시 재구성 |
+| `peer/guard` — 3초부터 2배, 최대 간격 제한 재연결 | **노드: 연결 자동 복구** — WireGuard 인터페이스 소실/Exit Node 핸드셰이크 정지(다른 Gateway 없음) 시 바로 끊지 않고 터널 재구성(3→6→12→24→48→60초, 최대 6회). 실패하면 기존처럼 '예기치 않은 단절'. 옵션: SNAT/네트워크 탭 "연결 자동 복구"(기본 켜짐, 노드 백업에 포함) |
+| `shared/management/client` — 관리 서버 통신 지수 백오프 + 무작위 지터 | **노드: 생존 신호 실패 시 빠른 재시도**(0.8→1.4→2.3…최대 30초, ±50% 지터, 서버의 `Retry-After` 준수). 평소 주기도 60초 ±10% 지터 — 코디네이션 서버 재시작 후 수천 노드가 같은 순간에 몰리지 않음 |
+| `wg_iface_monitor` — 외부에서 지운 WireGuard 인터페이스 복구 | **출구 서버: 동기화 때 인터페이스가 없으면 다시 구성**(nft/소유 규칙 재적용) |
+| 관리 서버/에이전트 재시도 정책 | **출구 서버: 동기화 실패 시 지수 백오프**(1→1.7→2.9…최대 max(30초, 간격×6)), 정상 시 간격 ±10% 지터 |
+| `management/server/activity` — 관리 활동 이벤트 영구 기록 | **코디네이터: 서버 로그(관리 작업·API 이벤트)를 `server_events.log` 에도 기록**(5MB×5 순환, 암호/토큰 미기록, 초기화 시 함께 삭제). 프로그램 실행 시 **관리자 인증 성공/실패/잠금도 `wgmesh.log` 에 기록** |
+
+**검토했지만 반영하지 않은 것(이유)**: ICE/STUN 홀펀칭·자체 릴레이 프로토콜(이미 STUN 탐지 + 릴레이 노드/허브 구조가 있고, 프로토콜 교체는 기능 변경 범위가 큼), Lazy connection(Windows wireguard.exe 에서 피어 활동 감지가 어려움), Setup key·IdP/SSO·Posture check·Peer approval(계정/인증 체계 자체가 바뀌는 별도 기능), Rosenpass(이미 ML-KEM-768 PSK 제공), DNS 포워더/라우트 셀렉터(MagicDNS·Exit/서브넷 Failover 로 대체).
 
 ## v3.0.0.0 변경 사항 (모든 프로그램: 코디네이션 서버 관리 · Mesh 노드 · 출구 서버)
 
