@@ -1,4 +1,4 @@
-[README.md](https://github.com/user-attachments/files/36265683/README.md)
+[README.md](https://github.com/user-attachments/files/36265737/README.md)
 # WGMeshSNAT v2.1.0.0
 
 WireGuard Mesh VPN + **1:1 SNAT 공인 IP 할당**. 두 개의 독립 프로그램으로 구성됩니다.
