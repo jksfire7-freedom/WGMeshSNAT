@@ -1,5 +1,5 @@
-[README.md](https://github.com/user-attachments/files/36209705/README.md)
-# WGMeshSNAT v2.0.0.0
+[README.md](https://github.com/user-attachments/files/36265683/README.md)
+# WGMeshSNAT v2.1.0.0
 
 WireGuard Mesh VPN + **1:1 SNAT 공인 IP 할당**. 두 개의 독립 프로그램으로 구성됩니다.
 
@@ -117,11 +117,75 @@ python tests/run_all.py       # Linux/Windows, GUI 는 offscreen
 
 **30 Gbps 용량 산정**: 출구 서버 1대를 WireGuard 실측 10 Gbps 로 보면 30G = 3대 + 1대 장애 대비(N+1) = **최소 4대**. "출구 서버" 탭의 *전체 노드 예상 동시 트래픽*(기본 30 Gbps)과 각 서버 용량으로 N+1 충족 여부를 경고합니다. 서버당 용량은 실측값(iperf3 등)으로 입력하세요(기본 10,000 Mbps는 가정값). 대수 증가에 따라 노드는 `재배분` 버튼으로 용량 비례 재분배됩니다.
 
-**출구 서버(Linux) 배포**: `exit_agent.py`(표준 라이브러리만 사용, 실행 파일에는 포함되지 않음) + `wireguard-tools`, `nftables`, `iproute2`. 예: `deploy/wgexit-agent.service`, 커널 튜닝 `deploy/wgexit-sysctl.conf`.
-`sudo python3 exit_agent.py --coord https://<코디네이터>:8443 --cafile coord_ca.pem --token-file /etc/wgexit/token --exit-id idc-a1 --name "Seoul IDC A1" --public-endpoint <공인IP>:51820 --wan-iface eth0 --capacity-mbps 10000` (`--dry-run` 으로 명령만 확인 가능). 인증은 관리자 토큰(Bearer), 기본 HTTPS 필수(`--allow-http` 는 시험용). 에이전트는 서버 응답을 검증해(키 형식, Mesh/공인 대역 범위, 중복) 안전한 항목만 nftables 맵으로 적용합니다.
+**출구 서버(Linux) 배포**: `gateway_server/exit_agent.py`(표준 라이브러리만 사용) + `wireguard-tools`, `nftables`, `iproute2`. 예: `gateway_server/deploy/wgexit-agent.service`, 커널 튜닝 `gateway_server/deploy/wgexit-sysctl.conf`. **Ubuntu 자동 설정은 `gateway_server/setup_ubuntu.sh`** (아래 v2.1.0.0 항목).
+`sudo python3 gateway_server/exit_agent.py --coord https://<코디네이터>:8443 --cafile coord_ca.pem --token-file /etc/wgexit/token --exit-id idc-a1 --name "Seoul IDC A1" --public-endpoint <공인IP>:51820 --wan-iface eth0 --capacity-mbps 10000` (`--dry-run` 으로 명령만 확인 가능). 인증은 관리자 토큰(Bearer), 기본 HTTPS 필수(`--allow-http` 는 시험용). 에이전트는 서버 응답을 검증해(키 형식, Mesh/공인 대역 범위, 중복) 안전한 항목만 nftables 맵으로 적용합니다.
 
 **공인 IP 도달 방식**: ① `--ownership proxy`(기본): 공인 대역이 출구 서버의 WAN 과 같은 L2 에 붙은 IDC — 서버가 proxy-ARP 로 노드별 /32 에 응답(`ip route X/32 dev wg proto 77` 자동 관리). ② `--ownership hook --hook 스크립트`: BGP/정적 라우팅 환경 — 스크립트가 `sync` 인자와 stdin 의 공인 IP 목록을 받아 광고/경로를 갱신. 여러 대역은 L3 에서 출구 서버로 라우팅(또는 BGP)하면 됩니다. 기본 정책은 forward drop, 사설 대역 목적지 차단, 인바운드 신규 연결 차단(`--allow-inbound` 로 허용).
 
 **제약/주의**: 출구 서버를 쓰는 노드는 `양자내성 PSK 필수`(pq_strict) 사용 시 출구 서버를 쓸 수 없어 경고 후 로컬 회선으로 나갑니다(출구 서버는 PSK 미지원). 출구 서버가 배정된 노드는 SNAT IP 를 LAN 인터페이스에 바인딩하지 않습니다.
 
 **검증 범위**: 서버 엔진/API/GUI/노드 로직 단위·E2E 테스트와 Linux 네임스페이스 실제 패킷 테스트(1:1 변환, 사설 목적지 차단, proxy-ARP 소유권; 터널은 veth 대체)를 통과했습니다. **미검증**: Windows 실제 라우팅(`route add`)·WireGuard 서비스 연동, 실제 WireGuard 커널 처리량(10G/30G), 실제 IDC 의 L2/BGP 연동, 장시간 conntrack 부하, PyInstaller 빌드. 실장비에서 파일럿(노드 소수 + 출구 서버 2대) 후 확대하세요.
+
+
+## 코디네이터 화면 변경 · 출구 서버 부하 · 출구 서버 GUI (v2.0.0.0 추가)
+
+**탭 구성**: 계정 관리 · 접속 중인 피어 · SNAT 공인 IP · **출구 서버 관리** · **출구 서버 부하** · **IP 할당/변경 내역** · 서버 로그.
+- **1 Mbps 단위**: 출구 서버 관리 탭의 서버 처리 용량과 "전체 노드 예상 동시 트래픽"은 1 Mbps 단위로 입력합니다(서버 용량 1~1,000,000 Mbps).
+- **출구 서버 부하**: 출구 서버 ID 로 검색(일부만 입력 가능)해 CPU / RAM / Storage 사용률과 WAN 송·수신(현재 속도 + 누적)을 표로 봅니다. 에이전트가 동기화(약 5초)마다 보고하며, 보고가 끊긴 서버는 '-'(오래됨)로 표시합니다. 서버를 선택하고 **[네트워크 설정 조회]** 를 누르면 그때에만 에이전트가 이더넷 Up/Down(`ip -br addr`), 라우팅 테이블(`ip route/rule/neigh proxy`), 방화벽(`nft list ruleset`, `iptables-save`), `wg show` 를 보내 하단 패널에 표시합니다. 에이전트는 고정된 조회 전용 명령만 실행하며 코디네이터가 임의 명령을 지정할 수 없습니다(구역당 20만 자 제한).
+- **접속 중인 피어 — 송/수신 트래픽**: "모드" 앞에 *송신 트래픽 / 수신 트래픽* 컬럼(바이트 크기순 정렬, 보고 없음은 가장 작게), "마지막 신호"는 맨 뒤. 서버 부하를 줄이기 위해 평소에는 수집하지 않고, ID 검색 오른쪽의 **[송/수신 트래픽 갱신]** 을 누르면 접속 중인 노드가 다음 생존 신호(최대 약 60초)에 `wg show transfer` 누적 합계를 한 번만 보고합니다(표시 값은 보고 시점의 누적량).
+- **상단 파란색 자원 표시**: "프로그램 업데이트" 버튼 앞에 이 코디네이션 서버 PC 의 CPU / RAM / Storage 사용 현황과 송·수신 속도(물리 NIC 합계)를 3초마다 표시합니다(psutil, 없으면 /proc 등으로 대체).
+
+**출구 서버 GUI (Ubuntu, PySide6)** — `gateway_server/exit_agent_gui.py` + `gateway_server/ui/exit_agent.ui` (코어: `exit_agent.py`, `sysmetrics.py`). 연결 정보(서버 주소/관리자 토큰/CA)와 출구 서버 설정(ID, 이름, 공개 Endpoint, 처리 용량 1 Mbps 단위, WAN 인터페이스(자동 탐지 목록), 소유 방식 proxy-ARP/hook, 인바운드/사설 목적지 허용)을 입력하고 [시작]/[중지]합니다. 시험 실행(dry-run)은 시스템을 바꾸지 않고 명령만 기록합니다. 설정은 `/etc/wgmesh/exit_gui.json`(root, 아니면 `~/.config/wgmesh-exit/`), 토큰은 "토큰 저장" 선택 시에만 권한 600 파일로 저장합니다. 상태·처리 노드 수·마지막 동기화·파란색 자원 표시·로그가 화면에 나오고, 중지/종료 시 nftables 규칙과 공인 IP 소유를 정리합니다.
+- 실행: `sudo ./WGMeshSNATGateway` (root 필요, 아니면 시험 실행만 가능). 단일 실행 파일 빌드(Ubuntu 22.04/24.04): `gateway_server/build.sh` → `dist/WGMeshSNATGateway`. 필요 패키지: `wireguard-tools nftables iproute2`(스크립트가 설치). 데스크톱이 없는 서버는 `exit_agent.py`(CLI)를 계속 쓸 수 있고 같은 부하 보고를 합니다(`sysmetrics.py` 를 같은 폴더에 두세요).
+- **검증 범위**: GUI/엔진/API 는 offscreen 테스트(실제 코디네이션 서버와 dry-run 연동)를 통과했습니다. **미검증**: 실제 Ubuntu 데스크톱 화면 표시, PyInstaller 단일 파일 빌드/실행, root 로 실제 WireGuard/nftables 적용, Windows 에서의 자원 표시(psutil 경로).
+
+
+
+## v2.1.0.0 추가 수정 2 (백업 범위 / 입력 보조 / 종료 흐름 / 출구 서버 연동)
+
+**코디네이션 서버 관리 프로그램**
+1. **전체 설정 백업에 관리자 암호(scrypt 해시, 평문 아님)와 TLS 인증서·개인키·CA(coord_ca.pem) 포함.** '대체' 복원 시 관리자 암호와 인증서를 데이터 폴더에 되돌리고 서버 설정의 인증서 경로를 맞춥니다(인증서/개인키 짝 검증, 개인키 권한 600). 백업 파일은 암호화되어 있지만 개인키가 들어 있으므로 파일과 백업 암호를 안전하게 보관하세요.
+2. 계정 추가 창의 **복사**: 암호도 함께 복사(ID 만 비움).
+3. **모든 ID/암호 입력란**: 포커스를 받으면 한글 입력 모드를 영문으로 바꾸고 Caps Lock 을 끕니다(Windows IME/키보드 API, `ascii_input.py`). 성명/전화번호/검색창 등 일반 입력란은 그대로 한글 입력 가능.
+4. **종료 흐름**: 종료 확인 → "전체 설정을 백업하시겠습니까?" → (예) 바로 백업 창 → 예/아니오와 상관없이 초기화 여부 질문 → 종료. 백업을 취소/실패하면 초기화 질문에 경고가 함께 표시됩니다.
+5. **[전체 설정 백업] [전체 설정 복원]** 버튼을 '계정 관리' 탭에서 상단 **[프로그램 업데이트]** 앞으로 이동.
+6. 'SNAT 공인 IP' 탭의 1:1 매핑 표에 **성명** 컬럼(ID 와 SNAT 공인 IP 사이), ID/성명 검색.
+7. '출구 서버 관리' 탭에 **[출구 서버 연동 코드 복사]** (주소 + 관리자 토큰 + 서버 인증서를 한 코드로). `/api/routes` 의 제외 항목은 항목별 사유(`{spec, reason, auto}`)를 받을 수 있습니다.
+8. 복원 시 서버 설정 화면 갱신을 작업 스레드가 아닌 화면 스레드에서 하도록 수정(복원 중 비정상 종료 가능성 제거).
+
+**노드 관리 프로그램**
+1. [전체 설정 백업] [전체 설정 복원] 을 'SNAT / 네트워크' 탭에서 상단 [프로그램 업데이트] 앞으로 이동.
+2. 종료 흐름: 종료 확인 → 전체 설정 백업 여부(예: 바로 백업) → 초기화 여부 → 종료.
+3. 로그인 ID/암호 입력 시 영문 입력 모드 + Caps Lock 해제.
+
+**출구 서버 (gateway_server)** — 자세한 내용은 `gateway_server/README.md`
+1. **Ubuntu 와 CentOS Stream/RHEL/Rocky/AlmaLinux** 지원: `setup_linux.sh`(apt/dnf, UFW/firewalld, ssh/sshd, SELinux), `build.sh`(배포판 자동 판별) — 각 배포판에서 빌드만 하면 됩니다.
+2. **GUI 만으로 연동**: 연동 코드 붙여넣기, 서버 인증서 가져오기(지문 확인), 연결 테스트, 필수 패키지 설치, 관리자 권한 재실행(pkexec), 부팅 시 자동 실행 서비스 등록/해제, 호스트 방화벽 자동 개방.
+3. **공인 IP 대역 자동 감지 + 할당 제외 IP**: 인터페이스/라우팅 테이블에서 대역 감지·등록, 게이트웨이·브로드캐스트/멀티캐스트·L2/L3 장비(ARP 테이블, 선택 ARP 검사)·VRRP·출구 서버 IP 자동 제외, 사용자 지정 제외.
+
+**다시 빌드해야 적용됩니다**: Windows 두 프로그램(`build_all.bat`)과 출구 서버(각 Linux 배포판에서 `gateway_server/build.sh`).
+
+## v2.1.0.0 추가 수정 (계정 정보 / 실행 암호)
+
+1. **관리자 암호는 프로그램 실행 시 확인** — 코디네이션 서버 관리 프로그램을 켜면 먼저 관리자 암호를 묻습니다. 입력하지 않거나(취소/빈 값) 5회 틀리면 프로그램이 종료되어 코디네이션 서버를 실행할 수 없습니다(틀린 횟수/잠금은 `admin_auth_state.json` 에 저장되어 재실행으로 초기화되지 않음). 초기 암호는 `0000000000`, 변경은 관리자 암호를 아는 관리자만 가능합니다.
+2. **계정 표 컬럼**: `ID, 성명, 전화번호, e-Mail, 상태, 사용 기한, …` 순서.
+3. **최초 등록 시 ID/성명/전화번호/e-Mail 필수** (성명/전화번호/e-Mail 은 중복 허용, ID 만 중복 불가). 이전 버전에서 만든 계정은 비어 있으며 '기한/대역폭 변경' 창에서 채울 수 있습니다.
+4. **계정 추가 창**: `복사` / `계속 추가` / `추가 종료` / `Cancel`. `복사` 를 켜 두면 다음 추가 시 ID 를 뺀 모든 입력/설정(암호 포함)이 그대로 유지됩니다.
+5. **계정 검색**: ID, 성명, 전화번호, e-Mail 의 일부만 입력해도 검색됩니다.
+6. **IP 할당/변경 내역**: ID 옆에 `성명` 컬럼(화면/CSV/JSON/SQLite/PDF). 이력에는 기록 시점의 성명이 저장되어 계정이 삭제되어도 남습니다. 검색의 ID 칸은 성명도 검색합니다.
+7. **백업**: `.wgsbak` 에 성명/전화번호/e-Mail 과 이력의 성명이 포함됩니다(이전 백업도 복원 가능).
+8. **노드 "전체 설정 백업" 무반응 수정**: 원인은 노드 exe 빌드 설정(`WGMeshSNAT.spec`)에 `ui/backup_dialog.ui` 가 빠져 창을 만들지 못한 것입니다. 추가했고, 처리되지 않은 오류는 이제 메시지 창으로 표시됩니다. **노드 프로그램을 다시 빌드해야 적용됩니다.**
+
+## v2.1.0.0 변경 사항 (Windows 프로그램) · 출구 서버 v1.0.0.0 (`gateway_server/`)
+1. **코디네이터 메인 창 레이아웃**: 파란색 시스템 정보 라벨의 줄바꿈이 창 높이를 키워 컨트롤이 하단으로 밀리던 문제 수정(한 줄 + 툴팁). 회귀 시험 `tests/test_layout_top.py`.
+2. **관리자 암호**: 서버를 시작할 때마다(자동 시작 포함) 관리자 암호를 입력합니다. 기본값 `0000000000`, [관리자 암호 변경] 버튼으로 변경(8자 이상, 기본값 재사용 불가). scrypt 해시로만 저장하며(`admin_auth.json`), 5회 연속 실패 시 30초 잠금. 기본 암호를 쓰는 동안 로그에 경고합니다.
+3. **RDP**: 노드 설정 탭 [RDP 접속 허용](기본 켜짐) — 끄면 Mesh 대역→이 PC 의 TCP 3389 를 방화벽에서 명시적으로 차단하고 서버에 알려 노드 목록·피어 표의 `RDP 허용` 열에 표시, 상대 노드의 RDP 버튼도 차단됩니다. 코디네이터 [접속 중인 피어]에서 노드를 선택해 [선택 노드 RDP 접속](SNAT 공인 IP 유무와 무관하게 Mesh IP 사용, 이 PC 가 Mesh 에 연결되어 있어야 함).
+4. **노드 → 코디네이션 서버 RDP**: 서버 설정 [RDP 접속 허용] + [이 PC 의 Mesh 계정]. 켜면 서버 시작 시 방화벽 허용 규칙(끄면 차단 규칙)을 적용하고, 노드에는 그 PC 의 Mesh IP 를 알려 [코디네이션 서버 RDP 접속] 버튼이 활성화됩니다. Windows 원격 데스크톱 기능 자체는 사용자가 켜야 합니다(꺼져 있으면 경고).
+5. **전체 백업/복원** — 서버용 `.wgsbak`(계정·IP 할당/변경 이력·라우팅 대역·출구 서버/배정·서버 설정), 노드용 `.wgnbak`(서버 주소·ID·SNAT/릴레이/RDP 옵션·신뢰한 서버 지문·받은 IP 내역)로 **파일을 분리**하며, 서로 다른 종류는 복원을 거부합니다. 복원은 형식·값 검증 후 한 트랜잭션으로 반영(실패 시 변경 없음), 이전 `.json` 계정 백업도 복원 가능. 관리자 토큰·관리자 암호·노드 계정 암호는 백업에 넣지 않습니다.
+6. **양자 내성 암호화(`secure_backup.py`)**: scrypt(암호) + **ML-KEM-768(`bin/liboqs.dll`, 없으면 kyber-py 대체)** 하이브리드로 키를 만들고 256비트 대칭 암호 + HMAC-SHA256 으로 암호화합니다. GCM 인증 태그가 무결성 검사를 겸하며(변조·잘못된 암호 즉시 거부), 파일 머리글도 인증됩니다. 기밀성은 *백업 암호 + 256비트 대칭 암호* 이 기본이고 ML-KEM 은 추가 하이브리드 계층입니다. 어떤 구현이 쓰였는지 백업 완료 창에 표시합니다. ※ 요청에 언급된 "업로드한 예시 코드"는 이 작업에서 확인되지 않아 기존 `pq_kem.py`(liboqs ctypes 래퍼)를 기반으로 구현했습니다.
+7. **스크롤**: 모든 표/목록/텍스트 상자에 가로·세로 스크롤바(필요 시 표시) 보장 + 이후 열리는 대화상자에도 앱 전체 필터로 적용(`gui_common.ensure_scrollbars`). 시험 `tests/test_scrollbars.py`.
+8. **버전**: Windows 프로그램 2.1.0.0(`app_info.py`, `version_info*.txt`). 출구 서버 Linux 프로그램은 `gateway_server/version.py` = 1.0.0.0.
+9. **Ubuntu 자동 설정** `gateway_server/setup_ubuntu.sh`: SSH + HTTPS 웹 연동 페이지 + UFW + 커널 설정(+ 선택적 에이전트 서비스). `--dry-run` 지원. 지정한 HTTPS 포트(`--https-port`, 기본 8443)로 접속하면 코디네이션 서버 연동 상태 페이지(`web_portal.py`, Basic 인증·TLS·보안 헤더·로그인 잠금)가 자동 표시됩니다.
+10. **`gateway_server/`**: 출구 서버 GUI(PySide6, `WGMeshSNATGateway`) 소스·`.ui`·빌드 스크립트(`build.sh`, `.spec`)·systemd 유닛·README. Windows 프로그램 모듈에 의존하지 않는 독립 폴더입니다.
+
+**검증 범위**: 리눅스 샌드박스에서 단위/E2E 시험(offscreen GUI, 실제 HTTP/HTTPS 서버, SQLite)을 수행했습니다. Windows 실제 동작(netsh 방화벽, mstsc, 실제 `liboqs.dll`), PyInstaller 빌드, 실제 Ubuntu 에서의 apt/SSH/UFW/WireGuard/nftables 적용은 이 환경에서 실행해 보지 못했습니다.
